@@ -1,51 +1,93 @@
-#
+
 # A bank (server) in Python - CSCI 368
-# Adapted from Ivan Velichko's TCP Sockets Tutorial
-# Any/all of this code can be 
 
 import sys
+import os
+import signal
 import socket
-from os import _exit as quit
+
+from argcli import StrictParser, add_value_opt, check_arg_lengths
+from validate import is_valid_port, is_valid_filename
+
+
+def fail():
+    sys.exit(255)
+
+
+def build_parser():
+    p = StrictParser(add_help=False)
+    add_value_opt(p, "-p", "port")
+    add_value_opt(p, "-s", "auth_file")
+    return p
+
+
+def write_auth_file(path: str):
+    """TODO: replace with real auth material once the protocol/crypto
+    design is settled."""
+    with open(path, "wb") as f:
+        f.write(b"")
+
+
+def handle_client(client_sock: socket.socket, accounts: dict):
+    """TODO: real protocol."""
+    client_sock.settimeout(10)
+    try:
+        client_sock.close()
+    except OSError:
+        pass
+
 
 def main():
-    # TODO: parse arguments (see example in atm.py)
-    # Parse arguments
-    parser = argparse.ArgumentParser()
-    parser.add_argument("-a", help="account name (required)")
-    parser.add_argument("-p", help="port number", type=int)
-    parser.add_argument("-s", help="auth file", type=str)
-    
-    # Set up socket
-    serv_sock = socket.socket(
-        socket.AF_INET,      # IPv4 Internet socket
-        socket.SOCK_STREAM,  # stream-oriented socket
-        proto=0              # choose the default protocol: TCP for AF_INET + SOCK_STREAM
-    )
+    argv = sys.argv[1:]
+    check_arg_lengths(argv)
 
-    # Bind to socket and start listening
-    # TODO: replace the hardcoded port with command line arguments
-    serv_sock.bind(('127.0.0.1', 3000))
-    serv_sock.listen(10) # argument determines max number of queued connections
+    parser = build_parser()
+    args = parser.parse_args(argv)
 
-    # Main loop: accept a connection, receive, send
+    port_str = args.port if args.port is not None else "3000"
+    if not is_valid_port(port_str):
+        fail()
+    port = int(port_str)
+
+    auth_file = args.auth_file if args.auth_file is not None else "bank.auth"
+    if not is_valid_filename(auth_file):
+        fail()
+
+    if os.path.exists(auth_file):
+        fail()
+
+    try:
+        write_auth_file(auth_file)
+    except OSError:
+        fail()
+
+    print("created", flush=True)
+
+    def handle_sigterm(signum, frame):
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, handle_sigterm)
+
+    serv_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    serv_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    serv_sock.bind(("0.0.0.0", port))
+    serv_sock.listen(10)
+
+    accounts = {}  # TODO: real account store -- design pending
+
     while True:
-        # accept a new connection from the backlog queue
-        client_sock, client_addr = serv_sock.accept()
-        print(f"client address: {client_addr}")
+        try:
+            client_sock, client_addr = serv_sock.accept()
+        except OSError:
+            break
 
-        # message loop
-        # TODO: do something more interesting than echo data back!
-
-        chunks = []
-        while(True):
-            #Note: Python's send and recv methods expect bytes! check out encode + decode methods
-            data = client_sock.recv(2048)
-            if not data:
-                break
-            chunks.append(data)
-
-        client_sock.sendall(b''.join(chunks))
-        client_sock.close()
+        try:
+            handle_client(client_sock, accounts)
+        except Exception:
+            try:
+                client_sock.close()
+            except OSError:
+                pass
 
 
 if __name__ == "__main__":
