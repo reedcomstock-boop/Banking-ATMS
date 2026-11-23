@@ -6,8 +6,8 @@ import os
 import signal
 import socket
 
-from argcli import StrictParser, add_value_opt, check_arg_lengths
-from validate import is_valid_port, is_valid_filename
+from CliParse import StrictParser, add_value_opt, check_arg_lengths
+from Validate import is_valid_port, is_valid_filename
 
 
 def fail():
