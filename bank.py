@@ -5,7 +5,9 @@ import sys
 import os
 import signal
 import socket
-
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import dh
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from CliParse import StrictParser, add_value_opt, check_arg_lengths
 from Validate import is_valid_port, is_valid_filename
 
