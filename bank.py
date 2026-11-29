@@ -1,13 +1,23 @@
 
 # A bank (server) in Python - CSCI 368
-
+#
+# FLOW OF main()
+#   1. parse + validate the command line      (any problem -> exit 255)
+#   2. refuse to start if the auth file already exists  (-> 255)
+#   3. make the auth material and write the auth file, then print "created"
+#   4. listen forever; for each client: handshake, read request, update
+#      accounts, reply, print a JSON summary
+#   5. SIGTERM -> exit 0
+#
+# KEY RULE: the bank must NEVER die because of what a client sends. every
+# per-client failure is caught, printed as "protocol_error", and the loop
+# keeps serving the next client.
 import sys
 import os
 import signal
 import socket
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import dh
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from vault_keys import make_auth_material, auth_file_bytes, bank_handshake
+
 from CliParse import StrictParser, add_value_opt, check_arg_lengths
 from Validate import is_valid_port, is_valid_filename
 
@@ -22,21 +32,53 @@ def build_parser():
     add_value_opt(p, "-s", "auth_file")
     return p
 
+  
 
-def write_auth_file(path: str):
-    """TODO: replace with real auth material once the protocol/crypto
-    design is settled."""
-    with open(path, "wb") as f:
-        f.write(b"")
-
-
-def handle_client(client_sock: socket.socket, accounts: dict):
-    """TODO: real protocol."""
+def handle_client(client_sock, accounts, cert_priv_key, params,secret):
     client_sock.settimeout(10)
+        # fresh DH exchange for this connection. returns the session key
+        # both sides now share (only if the atm had the right auth file)
     try:
-        client_sock.close()
-    except OSError:
-        pass
+        session_key = bank_handshake(client_sock, cert_priv_key, params,secret) 
+        # TODO: read the encrypted request and open it with session_key.
+        #       if it fails to decrypt, the client didn't have the right
+        #       secret (or someone tampered with it) -> protocol_error.
+        # TODO: VALIDATE everything server-side. never trust the client's
+        #       fields: check types, account name format, amount range, and
+        #       that the mode is one of n/d/w/g.
+        # TODO: account store design. something like
+        #       accounts[name] = {"balance_cents": int, "card": bytes}
+        #       use integer cents, not floats.
+        # TODO: per mode:
+        #       n: reject if account exists, balance < 10.00; store card secret
+        #       d/w/g: account must exist AND card must match. compare with
+        #              hmac.compare_digest. give the SAME error for "no such
+        #              account" and "wrong card" so attackers can't probe
+        #              which accounts exist.
+        #       w: reject if it would make the balance negative
+        # TODO: only change balances AFTER every check passes, so there's
+        #       nothing to roll back if validation fails midway.
+        # TODO: send the encrypted reply (success or rejection).
+        # TODO: print the JSON summary AFTER the transaction succeeds, e.g.
+        #       {"account":"bob","deposit":100}  with flush=True.
+        #       open question: if sending the reply fails, should the change
+        #       be rolled back? the spec says protocol errors roll back.
+        #       check with the oracle.
+        # TODO: decide what the bank prints for a REJECTED transaction (bad
+        #       card, no funds). the spec only gives output for successes.
+    except Exception:
+        # any failure at all (bad data, timeout, decrypt error) lands here.
+        # this also hides programming bugs, so while debugging, temporarily
+        # print the exception to stderr (the spec ignores stderr).
+   
+        print("protocol_error", flush=True)
+        # TODO: roll back any partial change to accounts here
+
+    finally:
+        try:
+            client_sock.close()
+        except OSError:
+            pass
 
 
 def main():
@@ -59,7 +101,9 @@ def main():
         fail()
 
     try:
-        write_auth_file(auth_file)
+            cert_priv_key, cert, params, secret = make_auth_material()        
+            with open(auth_file, "xb") as f:      # "x" also refuses to overwrite
+            f.write(auth_file_bytes(cert, params,secret))
     except OSError:
         fail()
 
@@ -84,7 +128,7 @@ def main():
             break
 
         try:
-            handle_client(client_sock, accounts)
+            handle_client(client_sock, accounts,secret)
         except Exception:
             try:
                 client_sock.close()
