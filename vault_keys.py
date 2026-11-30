@@ -4,6 +4,7 @@ import os
 import socket
 import json
 import datetime
+from messages import encode, decode
 from cryptography import x509
 from cryptography.x509.oid import NameOID
 from cryptography.hazmat.primitives import hashes, serialization
@@ -85,11 +86,6 @@ def recv_msg(sock, max_len=65536):
         raise ValueError("message too large")
     return recv_exact(sock, n)
 
-# TODO: derive TWO keys, not one. Use length=64, then split it:
-#       atm_to_bank = okm[:32], bank_to_atm = okm[32:], and return both.
-#       With a single shared key, a man in the middle can reflect a message
-#       back at its sender and it will decrypt fine. Both handshakes will
-#       then return the pair instead of one key. [DONE]
 def derive_session_key(shared, secret, bank_pub_bytes, atm_pub_bytes):
     joint_key =  HKDF(algorithm=hashes.SHA256(), length=64, salt=secret,
                 info=b"atm-bank session" + bank_pub_bytes + atm_pub_bytes).derive(shared)
@@ -119,30 +115,24 @@ def atm_handshake(sock, cert, params, secret):
     send_msg(sock, atm_pub_bytes)
     shared = atm_priv.exchange(bank_pub)
     return derive_session_key(shared, secret, bank_pub_bytes, atm_pub_bytes)
-# TODO: seal(session_key, counter, plaintext) / open_(...) helpers. [DONE?]
-#       We can use ChaCha20Poly1305 or AESGCM from cryptography.hazmat.primitives.ciphers.aead.
-#       Things to decide:
-#         - nonce: use a per-direction counter (ATM->bank and bank->ATM must
-#           not share a counter, or use different keys per direction)
-#         - every failure (bad tag, wrong length) should raise so callers
-#           treat it as a protocol error
-#assuming that plaintext is already bytes???
-def seal(session_key, counter, plaintext):
-    try:
-        sealer = AESGCM(session_key)
-        sealed = sealer.encrypt(counter, plaintext, None)
-        counter += 1
-        return sealed
-    except OverflowError:
-        sys.exit(63)
 
-def unseal(session_key, counter, ciphertext):
-    try:
-        unsealer = AESGSM(session_key)
-        unsealed = unsealer.decrypt(counter, ciphertext, None)
-        return unsealed
-    #if they try to decrypt somethign that doesn't work, sysexit with code 63? this is a protocol error question
-    except cryptography.exceptions.InvalidTag:
-        sys.exit(63)
-# TODO: message format (JSON?) for requests and replies. Think about which
-#       fields the bank needs: account, mode, amount IN INTEGER CENTS, card secret.
+
+# seal/unseal RAISE on any problem. never sys.exit() in here: SystemExit
+# isn't an Exception, so inside the bank it would kill the whole server.
+def _nonce(counter):
+    return counter.to_bytes(12, "big")      # AESGCM wants exactly 12 bytes, not an int
+
+def seal(key, counter, plaintext):
+    return AESGCM(key).encrypt(_nonce(counter), plaintext, None)
+
+def unseal(key, counter, ciphertext):
+    return AESGCM(key).decrypt(_nonce(counter), ciphertext, None)   # raises InvalidTag
+
+# one request + one reply per connection and each direction has its own key,
+# so counter 0 is safe for both. (2+ messages in one direction on one
+# connection? then the caller must add 1 each time.)
+def send_obj(sock, key, counter, obj):
+    send_msg(sock, seal(key, counter, encode(obj)))
+
+def recv_obj(sock, key, counter):
+    return decode(unseal(key, counter, recv_msg(sock)))

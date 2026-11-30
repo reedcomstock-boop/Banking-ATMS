@@ -5,7 +5,8 @@ import sys
 import os
 import socket
 from vault_keys import parse_auth_file, atm_handshake
-
+from vault_keys import parse_auth_file, atm_handshake, send_obj, recv_obj
+from messages import build_request, parse_reply, summary_line
 from CliParse import StrictParser, add_value_opt, add_flag_opt, check_arg_lengths
 from Validate import (
     is_valid_account,
@@ -78,20 +79,17 @@ def main():
     if not is_valid_filename(card_file):
         fail()
 
-    amount = None
+    amount = None                       # INTEGER CENTS from here on, no floats
     if mode == 'n':
-        amount = is_valid_amount(args.new_balance)
-        if amount is None or amount < 10.00:
+        amount = parse_amount_cents(args.new_balance)
+        if amount is None or amount < 1000:     # spec: >= 10.00
             fail()
     elif mode in ('d', 'w'):
         raw = args.deposit if mode == 'd' else args.withdraw
-        amount = is_valid_amount(raw)
-        if amount is None or amount <= 0.00:
+        amount = parse_amount_cents(raw)
+        if amount is None or amount <= 0:       # spec: > 0.00
             fail()
-    # TODO: amount is a float here. the spec wants full precision on balances
-    #       that can grow without bound, so convert to INTEGER CENTS (e.g. parse
-    #       the string "12.34" -> 1234 yourself) and send that to the bank.
-    #       floats will give you wrong answers like 0.1 + 0.2.
+
     # Spec: if the auth file can't be opened or is invalid, exit 255.
     try:
         with open(auth_file, "rb") as f:
@@ -107,21 +105,18 @@ def main():
     if mode == 'n':
         if os.path.exists(card_file):
             fail()
-        # NOTE: "the account must be unique" is bank-side; can't check
-        # locally until the protocol can report that back.
-        # TODO: generate the card secret here (os.urandom(32)) but do NOT
-        #       write the file yet. write it only after the bank confirms the
-        #       account was created, so a rejected -n leaves no stray card file
+        card_secret = os.urandom(32)    # made now, but only WRITTEN after the bank says ok
     else:
-        # every other mode needs an existing card file
-
         try:
             with open(card_file, "rb") as f:
-                card_data = f.read()
+                card_secret = f.read(33)
         except OSError:
             fail()
-        # TODO: validate card_data matches account once format is designed.
+        if len(card_secret) != 32:
+            fail()
 
+    request = build_request(account, mode, amount, card_secret)
+    
     client_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     client_sock.settimeout(10)
     try:
@@ -130,24 +125,30 @@ def main():
         sys.exit(63)
 
     try:
-        # after this, both sides hold the same session_key, derived from a
-        # fresh DH exchange + the auth-file secret
-        session_key = atm_handshake(client_sock, cert, params,secret)
-        # TODO: build the request (account, mode, amount in cents, card secret),
-        #       seal it with session_key, and send it.
-        # TODO: read + open the bank's reply. decide how the bank signals
-        #       "rejected" (bad card, no funds, account exists...). that should
-        #       become exit 255, NOT 63. 63 is for broken protocol/timeouts only.
+        atm_to_bank, bank_to_atm = atm_handshake(client_sock, cert, params, secret)
+        send_obj(client_sock, atm_to_bank, 0, request)
+        ok, balance = parse_reply(recv_obj(client_sock, bank_to_atm, 0), mode)
     except Exception:
         sys.exit(63)    # anything wrong on the wire is exit 63
     finally:
-        client_sock.close()     # runs on success AND failure
-    # TODO: parse the bank's response, print the required JSON to stdout
-    # (flush=True), and for mode == 'n', write the new card file.
-    # TODO: JSON key order/format must match the spec examples, e.g.
-    #       {"account":"bob","deposit":100}; amounts print as numbers, not
-    #       strings. converting cents back to a decimal needs care.
+        client_sock.close()
 
+    if not ok:
+        fail()          # bank rejected it: 255, NOT 63
+
+    if mode == 'n':
+        try:
+            with open(card_file, "xb") as f:
+                f.write(card_secret)
+        except OSError:
+            fail()
+        print(summary_line(account, "initial_balance", amount), flush=True)
+    elif mode == 'd':
+        print(summary_line(account, "deposit", amount), flush=True)
+    elif mode == 'w':
+        print(summary_line(account, "withdraw", amount), flush=True)
+    else:
+        print(summary_line(account, "balance", balance), flush=True)
 
 
 if __name__ == "__main__":

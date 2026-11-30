@@ -14,6 +14,7 @@ _NUMBER_RE = re.compile(r'^(0|[1-9][0-9]*)$')
 _AMOUNT_RE = re.compile(r'^(0|[1-9][0-9]*)\.[0-9]{2}$')
 
 MAX_AMOUNT = 4294967295.99
+MAX_CENTS = 429496729599      # 4294967295.99 in cents
 
 
 def is_valid_account(name: str) -> bool:
@@ -56,3 +57,12 @@ def is_valid_amount(s: str):
     if not (0.00 <= val <= MAX_AMOUNT):
         return None
     return val
+def parse_amount_cents(s: str):
+    """Like is_valid_amount but returns INTEGER CENTS ("12.34" -> 1234), or None."""
+    if not _AMOUNT_RE.fullmatch(s):
+        return None
+    whole, frac = s.split(".")
+    cents = int(whole) * 100 + int(frac)
+    if cents > MAX_CENTS:
+        return None
+    return cents
