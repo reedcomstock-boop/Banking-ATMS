@@ -32,14 +32,14 @@ def build_parser():
     add_value_opt(p, "-s", "auth_file")
     return p
 
-  
+
 
 def handle_client(client_sock, accounts, cert_priv_key, params,secret):
     client_sock.settimeout(10)
         # fresh DH exchange for this connection. returns the session key
         # both sides now share (only if the atm had the right auth file)
     try:
-        session_key = bank_handshake(client_sock, cert_priv_key, params,secret) 
+        session_key = bank_handshake(client_sock, cert_priv_key, params,secret)
         # TODO: read the encrypted request and open it with session_key.
         #       if it fails to decrypt, the client didn't have the right
         #       secret (or someone tampered with it) -> protocol_error.
@@ -70,7 +70,6 @@ def handle_client(client_sock, accounts, cert_priv_key, params,secret):
         # any failure at all (bad data, timeout, decrypt error) lands here.
         # this also hides programming bugs, so while debugging, temporarily
         # print the exception to stderr (the spec ignores stderr).
-   
         print("protocol_error", flush=True)
         # TODO: roll back any partial change to accounts here
 
@@ -101,7 +100,7 @@ def main():
         fail()
 
     try:
-            cert_priv_key, cert, params, secret = make_auth_material()        
+            cert_priv_key, cert, params, secret = make_auth_material()
             with open(auth_file, "xb") as f:      # "x" also refuses to overwrite
             f.write(auth_file_bytes(cert, params,secret))
     except OSError:
