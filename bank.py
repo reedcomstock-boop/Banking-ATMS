@@ -12,6 +12,9 @@
 # KEY RULE: the bank must NEVER die because of what a client sends. every
 # per-client failure is caught, printed as "protocol_error", and the loop
 # keeps serving the next client.
+from vault_keys import (make_auth_material, auth_file_bytes, bank_handshake,
+                        send_obj, recv_obj)
+from messages import parse_request, decide
 import sys
 import os
 import signal
@@ -36,9 +39,8 @@ def build_parser():
 
 def handle_client(client_sock, accounts, cert_priv_key, params,secret):
     client_sock.settimeout(10)
-        # fresh DH exchange for this connection. returns the session key
-        # both sides now share (only if the atm had the right auth file)
     try:
+<<<<<<< HEAD
         session_key = bank_handshake(client_sock, cert_priv_key, params,secret)
         # TODO: read the encrypted request and open it with session_key.
         #       if it fails to decrypt, the client didn't have the right
@@ -64,20 +66,41 @@ def handle_client(client_sock, accounts, cert_priv_key, params,secret):
         #       open question: if sending the reply fails, should the change
         #       be rolled back? the spec says protocol errors roll back.
         #       check with the oracle.
+=======
+        atm_to_bank, bank_to_atm = bank_handshake(client_sock, cert_priv_key, params, secret)
+        # a wrong secret, tampering or garbage all fail on this next line
+        account, mode, amount, card = parse_request(recv_obj(client_sock, atm_to_bank, 0))
+
+
+        reply, new_record, summary = decide(accounts, account, mode, amount, card)
+        send_obj(client_sock, bank_to_atm, 0, reply)
+
+        # commit only AFTER the reply went out. if the send raised we never
+        # get here, so there's nothing to roll back.
+        
+
+ 
+>>>>>>> 9a3216d81c52cce51cc990ea7816fb29595464e3
         # TODO: decide what the bank prints for a REJECTED transaction (bad
         #       card, no funds). the spec only gives output for successes.
+        if new_record is not None:
+            accounts[account] = new_record
+        if summary is not None:
+            print(summary, flush=True)
     except Exception:
+<<<<<<< HEAD
         # any failure at all (bad data, timeout, decrypt error) lands here.
         # this also hides programming bugs, so while debugging, temporarily
         # print the exception to stderr (the spec ignores stderr).
+=======
+>>>>>>> 9a3216d81c52cce51cc990ea7816fb29595464e3
         print("protocol_error", flush=True)
-        # TODO: roll back any partial change to accounts here
-
     finally:
         try:
             client_sock.close()
         except OSError:
             pass
+
 
 
 def main():
@@ -100,8 +123,13 @@ def main():
         fail()
 
     try:
+<<<<<<< HEAD
             cert_priv_key, cert, params, secret = make_auth_material()
             with open(auth_file, "xb") as f:      # "x" also refuses to overwrite
+=======
+        cert_priv_key, cert, params, secret = make_auth_material()        
+        with open(auth_file, "xb") as f:      # "x" also refuses to overwrite
+>>>>>>> 9a3216d81c52cce51cc990ea7816fb29595464e3
             f.write(auth_file_bytes(cert, params,secret))
     except OSError:
         fail()
@@ -118,7 +146,7 @@ def main():
     serv_sock.bind(("0.0.0.0", port))
     serv_sock.listen(10)
 
-    accounts = {}  # TODO: real account store -- design pending
+    accounts = {}  # TODO: real account store --- design in ledger but I have not wired it yet
 
     while True:
         try:
@@ -127,7 +155,7 @@ def main():
             break
 
         try:
-            handle_client(client_sock, accounts,secret)
+            handle_client(client_sock, accounts, cert_priv_key, params, secret)
         except Exception:
             try:
                 client_sock.close()
