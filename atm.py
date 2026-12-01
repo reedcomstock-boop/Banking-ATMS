@@ -4,7 +4,6 @@
 import sys
 import os
 import socket
-from vault_keys import parse_auth_file, atm_handshake
 from vault_keys import parse_auth_file, atm_handshake, send_obj, recv_obj
 from messages import build_request, parse_reply, summary_line
 from CliParse import StrictParser, add_value_opt, add_flag_opt, check_arg_lengths
@@ -13,7 +12,7 @@ from Validate import (
     is_valid_filename,
     is_valid_port,
     is_valid_ip,
-    is_valid_amount,
+    parse_amount_cents,
 )
 
 

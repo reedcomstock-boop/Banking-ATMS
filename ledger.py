@@ -56,7 +56,7 @@ class Ledger:
             {n: {"balance": r["balance"], "card": r["card"].hex()}
              for n, r in sorted(self._accounts.items())},
             separators=(",", ":"))
-
+    @classmethod    
     def from_json(cls, text):
         ledger = cls()
         for name, rec in json.loads(text).items():

@@ -20,17 +20,17 @@ MAX_CENTS = 429496729599      # 4294967295.99 in cents
 def is_valid_account(name: str) -> bool:
     if name in (".", ".."):
         return True
-    return bool(_ACCOUNT_CHARS_RE.match(name))
+    return bool(_ACCOUNT_CHARS_RE.fullmatch(name))
 
 
 def is_valid_filename(name: str) -> bool:
     if name in (".", ".."):
         return False
-    return bool(_FILENAME_CHARS_RE.match(name))
+    return bool(_FILENAME_CHARS_RE.fullmatch(name))
 
 
 def is_valid_port(s: str) -> bool:
-    if not _NUMBER_RE.match(s):
+    if not _NUMBER_RE.fullmatch(s):
         return False
     port = int(s)
     return 1024 <= port <= 65535
@@ -41,7 +41,7 @@ def is_valid_ip(s: str) -> bool:
     if len(parts) != 4:
         return False
     for p in parts:
-        if not _NUMBER_RE.match(p):
+        if not _NUMBER_RE.fullmatch(p):
             return False
         if not (0 <= int(p) <= 255):
             return False
@@ -51,7 +51,7 @@ def is_valid_ip(s: str) -> bool:
 def is_valid_amount(s: str):
     """Returns the float value if the string is a well-formed amount
     within the allowed range, else None."""
-    if not _AMOUNT_RE.match(s):
+    if not _AMOUNT_RE.fullmatch(s):
         return None
     val = float(s)
     if not (0.00 <= val <= MAX_AMOUNT):

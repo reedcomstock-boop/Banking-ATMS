@@ -129,8 +129,7 @@ def unseal(key, counter, ciphertext):
     return AESGCM(key).decrypt(_nonce(counter), ciphertext, None)   # raises InvalidTag
 
 # one request + one reply per connection and each direction has its own key,
-# so counter 0 is safe for both. (2+ messages in one direction on one
-# connection? then the caller must add 1 each time.)
+# so counter 0 is safe for both. (2+ messages in one direction on one connection? then the caller must add 1 each time.)
 def send_obj(sock, key, counter, obj):
     send_msg(sock, seal(key, counter, encode(obj)))
 
