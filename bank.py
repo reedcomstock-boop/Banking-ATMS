@@ -16,7 +16,6 @@ import sys
 import os
 import signal
 import socket
-import ledger
 from ledger import Ledger
 from vault_keys import (make_auth_material, auth_file_bytes, bank_handshake, send_obj, recv_obj)
 from messages import parse_request, decide
@@ -101,7 +100,7 @@ def main():
     serv_sock.bind(("0.0.0.0", port))
     serv_sock.listen(10)
 
-    accounts = Ledger()  # TODO: real account store -- design pending
+    accounts = Ledger() # real account store
 
     while True:
         try:
