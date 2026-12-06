@@ -109,7 +109,7 @@ def main():
             break
 
         try:
-            handle_client(client_sock, accounts,secret)
+            handle_client(client_sock, accounts, cert_priv_key, params, secret)
         except Exception:
             try:
                 client_sock.close()
