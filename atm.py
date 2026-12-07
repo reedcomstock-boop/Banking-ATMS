@@ -1,4 +1,3 @@
-
 # An ATM (client) in Python - CSCI 368
 
 import sys
@@ -97,8 +96,8 @@ def main():
         fail()
     try:
         # cert: used to verify the bank's signature during the handshake
-        # params: the DH group; secret: mixed into the session key
-        cert, params, secret = parse_auth_file(auth_data)
+        # secret: mixed into the session key
+        cert, secret = parse_auth_file(auth_data)
     except Exception:
         fail()          # invalid auth file is exit 255
     if mode == 'n':
@@ -124,7 +123,7 @@ def main():
         sys.exit(63)
 
     try:
-        atm_to_bank, bank_to_atm = atm_handshake(client_sock, cert, params, secret)
+        atm_to_bank, bank_to_atm = atm_handshake(client_sock, cert, secret)
         send_obj(client_sock, atm_to_bank, 0, request)
         ok, balance = parse_reply(recv_obj(client_sock, bank_to_atm, 0), mode)
     except Exception:

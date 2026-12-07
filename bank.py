@@ -1,4 +1,3 @@
-
 # A bank (server) in Python - CSCI 368
 #
 # FLOW OF main()
@@ -35,12 +34,12 @@ def build_parser():
 
 
 
-def handle_client(client_sock, accounts, cert_priv_key, params,secret):
+def handle_client(client_sock, accounts, cert_priv_key, secret):
     client_sock.settimeout(10)
         # fresh DH exchange for this connection. returns the session key
         # both sides now share (only if the atm had the right auth file)
     try:
-        atm_to_bank, bank_to_atm = bank_handshake(client_sock, cert_priv_key, params, secret)
+        atm_to_bank, bank_to_atm = bank_handshake(client_sock, cert_priv_key, secret)
         account, mode, amount, card = parse_request(recv_obj(client_sock, atm_to_bank, 0))
 
         reply, change, summary = decide(accounts, account, mode, amount, card)
@@ -82,9 +81,9 @@ def main():
         fail()
 
     try:
-        cert_priv_key, cert, params, secret = make_auth_material()
+        cert_priv_key, cert, secret = make_auth_material()
         with open(auth_file, "xb") as f:      # "x" also refuses to overwrite
-            f.write(auth_file_bytes(cert, params,secret))
+            f.write(auth_file_bytes(cert, secret))
     except OSError:
         fail()
 
@@ -97,8 +96,11 @@ def main():
 
     serv_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     serv_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    serv_sock.bind(("0.0.0.0", port))
-    serv_sock.listen(10)
+    try:
+        serv_sock.bind(("0.0.0.0", port))      # fails if another program (e.g. an old bank) holds the port
+        serv_sock.listen(10)
+    except OSError:
+        fail()                                 # spec: unrecoverable errors exit 255
 
     accounts = Ledger() # real account store
 
@@ -109,7 +111,7 @@ def main():
             break
 
         try:
-            handle_client(client_sock, accounts, cert_priv_key, params, secret)
+            handle_client(client_sock, accounts, cert_priv_key, secret)
         except Exception:
             try:
                 client_sock.close()

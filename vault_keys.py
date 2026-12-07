@@ -1,4 +1,3 @@
-
 import sys
 import os
 import socket
@@ -8,7 +7,8 @@ from messages import encode, decode
 from cryptography import x509
 from cryptography.x509.oid import NameOID
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import dh, ec
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM  
 
@@ -39,19 +39,15 @@ def make_auth_material():
     # cert is the certificate from the bank
     cert = securesign.sign(cert_priv_key, hashes.SHA256())
 
-    # DH parameters are shared with the atm through the auth file.
-    # they're generated once here. bank_handshake makes a fresh key from
-    # them for every connection.
-    params = dh.generate_parameters(2, 2048)
-
-    # the bank keeps all three in memory. only cert and params go in the auth file
+    # random value that proves "I was given the auth file". it never goes over the
+    # network; it's mixed into the session key (see derive_session_key).
     secret = os.urandom(32)
-    return cert_priv_key, cert, params, secret
-def auth_file_bytes(cert, params,secret):
+
+    # the bank keeps cert_priv_key in memory only. the auth file gets the cert and the secret.
+    return cert_priv_key, cert, secret
+def auth_file_bytes(cert, secret):
     return json.dumps({
         "cert": cert.public_bytes(serialization.Encoding.PEM).decode(),
-        "params": params.parameter_bytes(
-            serialization.Encoding.PEM, serialization.ParameterFormat.PKCS3).decode(),
         "secret": secret.hex(),
     }).encode()
 
@@ -59,15 +55,12 @@ def auth_file_bytes(cert, params,secret):
 def parse_auth_file(data: bytes):
     obj = json.loads(data)                         # any failure here means "invalid auth file"
     cert = x509.load_pem_x509_certificate(obj["cert"].encode())
-    params = serialization.load_pem_parameters(obj["params"].encode())
     if not isinstance(cert.public_key(), ec.EllipticCurvePublicKey):
         raise ValueError("wrong key type")
-    if not isinstance(params, dh.DHParameters):
-        raise ValueError("wrong params type")
     secret = bytes.fromhex(obj["secret"])
     if len(secret) != 32:
         raise ValueError("wrong secret length")
-    return cert, params, secret
+    return cert, secret
 def send_msg(sock, data: bytes):
     sock.sendall(len(data).to_bytes(4, "big") + data)
 
@@ -93,25 +86,27 @@ def derive_session_key(shared, secret, bank_pub_bytes, atm_pub_bytes):
     bank_to_atm = joint_key[:32]
     return atm_to_bank, bank_to_atm
 
-def bank_handshake(sock, cert_priv_key, params, secret):
-    bank_priv = params.generate_private_key()
-    bank_pub_bytes = bank_priv.public_key().public_bytes(
-        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+def _raw_pub(priv):
+    # an X25519 public key is exactly 32 bytes
+    return priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+
+def bank_handshake(sock, cert_priv_key, secret):
+    bank_priv = X25519PrivateKey.generate()        # fresh key for every connection
+    bank_pub_bytes = _raw_pub(bank_priv)
     send_msg(sock, bank_pub_bytes)
     send_msg(sock, cert_priv_key.sign(bank_pub_bytes, ec.ECDSA(hashes.SHA256())))
     atm_pub_bytes = recv_msg(sock)
-    atm_pub = serialization.load_der_public_key(atm_pub_bytes)
-    shared = bank_priv.exchange(atm_pub)
+    atm_pub = X25519PublicKey.from_public_bytes(atm_pub_bytes)   # ValueError unless exactly 32 bytes
+    shared = bank_priv.exchange(atm_pub)           # ValueError for a low-order (all-zero) result
     return derive_session_key(shared, secret, bank_pub_bytes, atm_pub_bytes)
 
-def atm_handshake(sock, cert, params, secret):
+def atm_handshake(sock, cert, secret):
     bank_pub_bytes = recv_msg(sock)
     signature = recv_msg(sock)
     cert.public_key().verify(signature, bank_pub_bytes, ec.ECDSA(hashes.SHA256()))
-    bank_pub = serialization.load_der_public_key(bank_pub_bytes)
-    atm_priv = params.generate_private_key()
-    atm_pub_bytes = atm_priv.public_key().public_bytes(
-        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    bank_pub = X25519PublicKey.from_public_bytes(bank_pub_bytes)
+    atm_priv = X25519PrivateKey.generate()
+    atm_pub_bytes = _raw_pub(atm_priv)
     send_msg(sock, atm_pub_bytes)
     shared = atm_priv.exchange(bank_pub)
     return derive_session_key(shared, secret, bank_pub_bytes, atm_pub_bytes)
